@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { authorizeEventApiRequest } from '@/lib/research/event-recap/api-auth';
 import { refreshEventRecap } from '@/lib/research/event-recap/pipeline';
 import { toPublicEventBundle } from '@/lib/research/event-recap/public-bundle';
-import { isEventPlatform } from '@/lib/research/event-recap/types';
+import { eventRequestPlatforms } from '@/lib/research/event-recap/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,13 +26,18 @@ export async function POST(
   const input = isObject(body) ? body : {};
   const debug =
     new URL(request.url).searchParams.get('debug') === '1' || input.debug === true;
+  const platforms = eventRequestPlatforms(input.platforms, input.socialProvider);
+  const liveMode =
+    input.liveMode === 'tinyfish' || (input.socialProvider === 'monid' && input.liveMode === 'mock')
+      ? input.liveMode
+      : undefined;
   const authResponse = await authorizeEventApiRequest(request, {
     route: '/api/events/:eventId/refresh',
     action: 'refresh-event',
     metadata: {
       eventId,
-      liveMode: input.liveMode === 'tinyfish' || input.liveMode === 'mock' ? input.liveMode : 'stored',
-      platformCount: Array.isArray(input.platforms) ? input.platforms.filter(isEventPlatform).length : 0,
+      liveMode: liveMode ?? 'stored',
+      platformCount: platforms?.length ?? 0,
       queryCount: stringArray(input.extraQuerySet ?? input.querySet)?.length ?? 0,
     },
   });
@@ -44,7 +49,7 @@ export async function POST(
       name: typeof input.name === 'string' ? input.name : undefined,
       contextHint:
         typeof input.contextHint === 'string' ? input.contextHint : undefined,
-      liveMode: input.liveMode === 'tinyfish' || input.liveMode === 'mock' ? input.liveMode : undefined,
+      liveMode,
       maxItemsPerPlatform:
         typeof input.maxItemsPerPlatform === 'number'
           ? input.maxItemsPerPlatform
@@ -57,9 +62,7 @@ export async function POST(
         typeof input.dedupeAgainstExisting === 'boolean'
           ? input.dedupeAgainstExisting
           : undefined,
-      platforms: Array.isArray(input.platforms)
-        ? input.platforms.filter(isEventPlatform)
-        : undefined,
+      platforms,
       linkedinMode:
         input.linkedinMode === 'browser-direct' ||
         input.linkedinMode === 'search-fetch' ||
@@ -68,6 +71,7 @@ export async function POST(
           ? input.linkedinMode
           : undefined,
       socialProvider: input.socialProvider === 'monid' ? 'monid' : undefined,
+      ...(input.socialProvider === 'monid' && { signal: request.signal }),
       xProvider:
         input.xProvider === 'official' ||
         input.xProvider === 'apify' ||

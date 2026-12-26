@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { authorizeEventApiRequest } from '@/lib/research/event-recap/api-auth';
 import { getEventBundle } from '@/lib/research/event-recap/store';
-import { isEventPlatform, type EventPlatform } from '@/lib/research/event-recap/types';
+import { eventRequestPlatforms } from '@/lib/research/event-recap/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,21 +10,18 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
-function platform(value: unknown): EventPlatform | undefined {
-  return isEventPlatform(value) ? value : undefined;
-}
-
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   if (!isObject(body) || typeof body.eventId !== 'string') {
     return NextResponse.json({ ok: false, error: 'eventId is required' }, { status: 400 });
   }
+  const p = eventRequestPlatforms([body.platform], body.socialProvider)?.[0];
   const authResponse = await authorizeEventApiRequest(request, {
     route: '/api/events/query',
     action: 'query-posts',
     metadata: {
       eventId: body.eventId,
-      platform: platform(body.platform),
+      platform: p,
       hasQuery: typeof body.query === 'string' && Boolean(body.query.trim()),
     },
   });
@@ -36,7 +33,6 @@ export async function POST(request: Request) {
   }
 
   const q = typeof body.query === 'string' ? body.query.trim().toLowerCase() : '';
-  const p = platform(body.platform);
   const limit =
     typeof body.limit === 'number' && Number.isFinite(body.limit)
       ? Math.max(1, Math.min(50, Math.round(body.limit)))
@@ -74,7 +70,7 @@ export async function POST(request: Request) {
       updatedAt: post.updatedAt,
       metrics: post.metrics,
       media: post.media,
-      reachScore: post.reachScore,
+      reachScore: post.source === 'monid' ? undefined : post.reachScore,
       tags: post.tags,
     })),
   });

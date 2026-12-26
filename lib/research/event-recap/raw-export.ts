@@ -150,7 +150,7 @@ export function eventPostsCsv(bundle: EventRecapBundle, captureRun?: EventPostCa
       numberCell(post.metrics.reactions),
       numberCell(post.metrics.impressions),
       numberCell(post.metrics.views),
-      String(post.reachScore),
+      post.source === 'monid' ? '' : String(post.reachScore),
       post.tags.join('|'),
       String(post.media?.length ?? 0),
       capture?.runId ?? '',
@@ -164,7 +164,7 @@ export function eventPostsCsv(bundle: EventRecapBundle, captureRun?: EventPostCa
 
 function publicPost(post: EventPost) {
   const { raw: _raw, ...rest } = post;
-  return rest;
+  return post.source === 'monid' ? { ...rest, reachScore: undefined } : rest;
 }
 
 function publicCaptureRun(run: EventPostCaptureRun) {

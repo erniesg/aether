@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { authorizeEventApiRequest } from '@/lib/research/event-recap/api-auth';
 import { captureEventPostScreenshots } from '@/lib/research/event-recap/post-capture';
 import { logEventRunEvent } from '@/lib/research/event-recap/run-events';
-import { isEventPlatform } from '@/lib/research/event-recap/types';
+import { eventRequestPlatforms } from '@/lib/research/event-recap/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,12 +23,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: 'eventId is required' }, { status: 400 });
   }
 
+  const platforms = eventRequestPlatforms(body.platforms, body.socialProvider);
   const authResponse = await authorizeEventApiRequest(request, {
     route: '/api/events/captures',
     action: 'capture-event-posts',
     metadata: {
       eventId: body.eventId,
-      platformCount: Array.isArray(body.platforms) ? body.platforms.filter(isEventPlatform).length : 0,
+      platformCount: platforms?.length ?? 0,
       urlCount: stringArray(body.urls)?.length ?? 0,
       provider: body.provider === 'local-playwright' ? 'local-playwright' : 'default',
     },
@@ -44,7 +45,6 @@ export async function POST(request: Request) {
       ? body.runId
       : `post_capture_${Date.now().toString(36)}`;
 
-  const platforms = Array.isArray(body.platforms) ? body.platforms.filter(isEventPlatform) : undefined;
   const urls = stringArray(body.urls);
   const all = typeof body.all === 'boolean' ? body.all : undefined;
   const perPlatform = typeof body.perPlatform === 'number' ? body.perPlatform : undefined;

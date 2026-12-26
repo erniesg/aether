@@ -38,6 +38,9 @@ it('uses only selected Monid sites in live mode and restores the previous sites 
   expect(button('reddit')).toBeVisible();
   expect(button('estimate')).toBeDisabled();
   fireEvent.click(button('youtube'));
+  fireEvent.click(button('frontier'));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies.shift()).toMatchObject({ socialProvider: 'monid', platforms: ['reddit', 'tiktok'] });
   fireEvent.click(button('report'));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]).toMatchObject({

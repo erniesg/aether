@@ -17,6 +17,7 @@ import { deriveSeedFrontier } from './frontier';
 import { mockResolveEvent, mockRunShell, mockScrapePlatform } from './mock';
 import {
   getEventBundle,
+  mergePosts,
   saveEvent,
   savePosts,
   saveRunFinish,
@@ -77,6 +78,7 @@ interface RefreshEventRecapInput extends Partial<EventRecapConfig> {
   maxYouTubeLiveChatMessagesPerVideo?: number;
   seenPostUrls?: string[];
   socialProvider?: 'monid';
+  signal?: AbortSignal;
   xProvider?: XRefreshProvider;
   apifyActorId?: string;
   apifySort?: ApifyXSort;
@@ -254,9 +256,11 @@ export async function refreshEventRecap(
     100
   );
   const targetItemsPerPlatform = clampOptionalTarget(input.targetItemsPerPlatform);
+  // A metadata-only hit must not prevent the default YouTube collector enriching it.
+  const priorPosts = (existing?.posts ?? []).filter((post) => usesMonid || post.source !== 'monid');
   const platformBudgets = scrapeBudgetsByPlatform({
     platforms,
-    existingPosts: existing?.posts ?? [],
+    existingPosts: priorPosts,
     targetItemsPerPlatform,
     defaultBudget: config.maxItemsPerPlatform,
   });
@@ -406,7 +410,7 @@ export async function refreshEventRecap(
                 input.dedupeAgainstExisting === false
                   ? input.seenPostUrls ?? []
                   : [
-                      ...(existing?.posts ?? [])
+                      ...priorPosts
                         .filter((post) => post.platform === platform)
                         .map((post) => post.url),
                       ...(input.seenPostUrls ?? []),
@@ -427,12 +431,14 @@ export async function refreshEventRecap(
               }
               if (selectMonid && isMonidPlatform(platform)) {
                 return searchPlatformViaMonid({
+                  signal: input.signal,
                   platform,
                   querySet: activeQuerySet,
                   windowStart,
                   windowEnd,
                   maxItems,
                   maxQueries: input.maxQueries,
+                  seenPostIds: input.dedupeAgainstExisting === false ? [] : priorPosts.map((post) => post.postId),
                   seenPostUrls,
                 });
               }
@@ -888,12 +894,6 @@ function materializePosts(
       .map(enrichPostConversationTags)
     )
   );
-}
-
-function mergePosts(existing: EventPost[], incoming: EventPost[]): EventPost[] {
-  const byUrl = new Map(existing.map((post) => [post.url, post]));
-  for (const post of incoming) byUrl.set(post.url, post);
-  return Array.from(byUrl.values());
 }
 
 function nextRefreshAt(hours: number): number {

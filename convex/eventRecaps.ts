@@ -1,4 +1,6 @@
+import { currentPost, monidLink, MONID_RETENTION_MS } from '../lib/research/event-recap/monid-metadata';
 import { mutationGeneric, queryGeneric } from 'convex/server';
+import { internalMutation, mutation } from './_generated/server';
 import { v } from 'convex/values';
 import { EVENT_PLATFORM as PLATFORM, EVENT_POST_EVIDENCE } from './eventRecapValidators';
 
@@ -56,13 +58,6 @@ interface RunDoc {
   runId: string;
 }
 
-interface PostDoc {
-  source?: 'monid';
-  _id: unknown;
-  postId: string;
-  url: string;
-}
-
 interface ThemeDoc {
   _id: unknown;
 }
@@ -111,7 +106,12 @@ export const getBundle = queryGeneric({
         .withIndex('by_event', (q: any) => q.eq('eventId', args.eventId))
         .collect(),
     ]);
-    return { event, runs, posts, themes, voices };
+    return {
+      event, runs, themes, voices,
+      posts: posts.filter(currentPost).map((post) => post.source === 'monid'
+        ? { ...post, url: monidLink(post.platform, post.postId) ?? '' }
+        : post),
+    };
   },
 });
 
@@ -246,7 +246,7 @@ export const finishRun = mutationGeneric({
   },
 });
 
-export const upsertPosts = mutationGeneric({
+export const upsertPosts = mutation({
   args: {
     posts: v.array(
       v.object({
@@ -293,22 +293,25 @@ export const upsertPosts = mutationGeneric({
           post.raw && typeof post.raw === 'object' &&
           Object.getPrototypeOf(post.raw) === Object.prototype && Object.keys(post.raw).length === 0;
         const hasAuthor = post.authorName || post.authorHandle || post.authorUrl || post.authorMeta;
+        if (monidLink(post.platform, post.postId) !== post.url || !currentPost(post) ||
+            post.readAt === undefined || post.readAt > Date.now()) {
+          throw new Error('Invalid Monid post metadata');
+        }
         if (hasAuthor || post.text || post.media || post.tags.length || post.reachScore !== 0 || !emptyRaw) {
           throw new Error('Monid posts must contain only stored metadata');
         }
       }
-      const existing = (await ctx.db
-        .query('eventPost')
-        .withIndex('by_event_url', (q: any) =>
-          q.eq('eventId', post.eventId).eq('url', post.url)
-        )
-        .unique()) as PostDoc | null;
+      const posts = ctx.db.query('eventPost');
+      const lookup = post.source === 'monid' && !post.url
+        ? posts.withIndex('by_event_post', (q) => q.eq('eventId', post.eventId).eq('postId', post.postId))
+        : posts.withIndex('by_event_url', (q) => q.eq('eventId', post.eventId).eq('url', post.url));
+      const existing = await lookup.unique();
       if (existing) {
         // Patching across sources would leave stale author, media or provenance fields.
         if (existing.source === 'monid' || post.source === 'monid') {
-          await ctx.db.replace(existing._id as any, post);
+          await ctx.db.replace(existing._id, post);
         } else {
-          await ctx.db.patch(existing._id as any, post);
+          await ctx.db.patch(existing._id, post);
         }
         updated += 1;
       } else {
@@ -317,6 +320,29 @@ export const upsertPosts = mutationGeneric({
       }
     }
     return { inserted, updated };
+  },
+});
+
+export const deleteMonidPost = internalMutation({
+  args: { eventId: v.string(), postId: v.string() },
+  handler: async (ctx, { eventId, postId }) => {
+    const posts = await ctx.db.query('eventPost')
+      .withIndex('by_event_post', (q) => q.eq('eventId', eventId).eq('postId', postId))
+      .collect();
+    for (const post of posts) {
+      if (post.source === 'monid') await ctx.db.delete(post._id);
+    }
+  },
+});
+
+export const expireMonidPosts = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const expired = await ctx.db.query('eventPost')
+      .withIndex('by_source_read', (q) =>
+        q.eq('source', 'monid').lte('readAt', Date.now() - MONID_RETENTION_MS))
+      .take(500);
+    for (const post of expired) await ctx.db.delete(post._id);
   },
 });
 

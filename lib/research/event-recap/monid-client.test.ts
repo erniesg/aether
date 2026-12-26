@@ -5,16 +5,18 @@ const key = 'test-only-monid-credential';
 const search = '/free/reddit/search';
 const input = { query: 'paper robots' };
 const ok = (output: unknown = []) =>
-  Response.json({ status: 'COMPLETED', outcome: 'SUCCEEDED', cost: { value: 0 }, output });
+  Response.json({ status: 'COMPLETED', outcome: 'SUCCEEDED', cost: { value: 0, currency: 'USD' }, output });
 
 describe('Monid free client', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.stubEnv('MONID_API_KEY', key);
+    vi.stubEnv('NEXT_PUBLIC_CONVEX_URL', undefined);
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-03T20:30:00Z'));
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -114,6 +116,103 @@ describe('Monid free client', () => {
     await expect(runMonid('/free/tiktok/search', input, fetcher)).rejects.toThrow(/cost/i);
     expect(getMonidBudget().costBlocked).toBe(true);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, null, {}, { value: null }, { value: '' }, { amount: 0 }])(
+    'stops the worker on an unrecognised success cost (%j)',
+    async (cost) => {
+      const { runMonid, getMonidBudget } = await import('./monid-client');
+      const fetcher = vi.fn(async () =>
+        Response.json({
+          status: 'COMPLETED',
+          outcome: 'SUCCEEDED',
+          cost,
+          output: [],
+        })
+      );
+      await expect(runMonid(search, input, fetcher)).rejects.toThrow(/cost/i);
+      await expect(runMonid(search, input, fetcher)).rejects.toThrow(/cost/i);
+      expect(getMonidBudget().costBlocked).toBe(true);
+      expect(fetcher).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('stops on malformed cost before retrying an outage', async () => {
+    const { runMonid, getMonidBudget } = await import('./monid-client');
+    const fetcher = vi.fn(async () => Response.json({ cost: {} }, { status: 503 }));
+    await expect(runMonid(search, input, fetcher)).rejects.toThrow(/cost/i);
+    expect(getMonidBudget().costBlocked).toBe(true);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('reserves and releases each attempt, sharing the stop before any later calls', async () => {
+    const budget = await import('./monid-budget');
+    const release = vi.fn<(blocked: boolean) => Promise<void>>().mockResolvedValue(undefined);
+    const reserve = vi.spyOn(budget, 'reserveMonidAttempt').mockResolvedValue(release);
+    const { runMonid } = await import('./monid-client');
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new Error('transport'))
+      .mockResolvedValueOnce(Response.json({ cost: { value: null } }));
+    await expect(runMonid(search, input, fetcher)).rejects.toThrow(/cost/i);
+    expect(reserve).toHaveBeenCalledTimes(2);
+    expect(release.mock.calls).toEqual([[false], [true]]);
+    expect(release.mock.invocationCallOrder[0]).toBeLessThan(reserve.mock.invocationCallOrder[1]);
+  });
+
+  it('does not retry a cancelled request ahead of the next caller', async () => {
+    const { runMonid } = await import('./monid-client');
+    const cancelled = vi.fn<typeof fetch>().mockRejectedValue(new DOMException(key, 'AbortError'));
+    const first = runMonid(search, input, cancelled);
+    const next = runMonid(search, input, async () => ok());
+    await expect(first).rejects.toThrow(/cancelled/i);
+    await expect(next).resolves.toMatchObject({ output: [] });
+    expect(cancelled).toHaveBeenCalledOnce();
+  });
+
+  it('recovers a lost request from another caller without dispatching followers together', async () => {
+    const { runMonid } = await import('./monid-client');
+    const lost = vi.fn<typeof fetch>().mockImplementation(() => new Promise(() => {}));
+    void runMonid(search, input, lost);
+    await vi.advanceTimersByTimeAsync(0);
+    // The original request and its timers may be gone with the worker request context.
+    const now = Date.now();
+    vi.clearAllTimers();
+    vi.setSystemTime(now);
+    const next = vi.fn(async () => Response.json({ cost: { value: 1 } }));
+    const results = Promise.allSettled([
+      runMonid(search, input, next),
+      runMonid(search, input, next),
+    ]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(next).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(next).toHaveBeenCalledOnce();
+    expect((await results).every((result) => result.status === 'rejected')).toBe(true);
+  });
+
+  it('propagates cancellation to a running fetch and skips an aborted waiter', async () => {
+    const { runMonid } = await import('./monid-client');
+    const controller = new AbortController();
+    const fetcher = vi.fn<typeof fetch>(async (_, init) => new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('', 'AbortError')));
+    }));
+    const first = runMonid(search, input, fetcher, { signal: controller.signal });
+    await vi.advanceTimersByTimeAsync(0);
+    const queued = runMonid(search, input, fetcher, { signal: controller.signal });
+    controller.abort();
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await expect(first).rejects.toThrow(/cancelled/);
+    await expect(queued).rejects.toThrow(/cancelled/);
+    await expect(runMonid(search, input, async () => ok())).resolves.toMatchObject({ output: [] });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it.each([undefined, null, 'wrong', { unknown: [] }])('rejects a malformed search output %j', async (output) => {
+    const { runMonid } = await import('./monid-client');
+    await expect(runMonid(search, input, async () => Response.json({
+      status: 'COMPLETED', outcome: 'SUCCESS', cost: { value: 0, currency: 'USD' }, output,
+    }))).rejects.toThrow(/expected.*list/i);
   });
 
   it.each([{ cost: { value: 0.01 } }, { status: 'RATE_LIMITED', retryAfterSeconds: 15 }])(

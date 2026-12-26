@@ -1,4 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
+import { monidLink } from '@/lib/research/event-recap/monid-metadata';
 import type { AgentTool } from './types';
 
 const tool: Anthropic.Messages.Tool = {
@@ -48,6 +49,7 @@ export const queryEventPosts: AgentTool = {
         eventId: i.eventId,
         query: i.query ?? '',
         platform: i.platform,
+        ...((i.platform === 'reddit' || i.platform === 'tiktok') && { socialProvider: 'monid' }),
         limit: i.limit ?? 12,
       };
     },
@@ -64,15 +66,19 @@ export const queryEventPosts: AgentTool = {
         source: post.source,
         readAt: post.readAt,
         platform: post.platform,
-        author: post.authorHandle ?? post.authorName,
-        authorMeta: post.authorMeta,
-        url: post.url,
-        text: post.text,
-        capturedAt: post.capturedAt,
-        updatedAt: post.updatedAt,
         metrics: post.metrics,
-        media: post.media,
-        reachScore: post.reachScore,
+        ...(post.source === 'monid'
+          ? { postedAt: post.postedAt, url: monidLink(post.platform, post.postId) || undefined }
+          : {
+              author: post.authorHandle ?? post.authorName,
+              authorMeta: post.authorMeta,
+              url: post.url,
+              text: post.text,
+              capturedAt: post.capturedAt,
+              updatedAt: post.updatedAt,
+              media: post.media,
+              reachScore: post.reachScore,
+            }),
       })),
     });
   },

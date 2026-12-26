@@ -17,6 +17,13 @@ export function isEventPlatform(value: unknown): value is EventPlatform {
   return EVENT_PLATFORMS.some((site) => site === value) || isMonidPlatform(value);
 }
 
+export function eventRequestPlatforms(value: unknown, socialProvider: unknown): EventPlatform[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return socialProvider === 'monid'
+    ? value.filter(isEventPlatform)
+    : value.filter((site) => EVENT_PLATFORMS.includes(site));
+}
+
 export function isMonidPlatform(value: unknown): value is MonidPlatform {
   return MONID_PLATFORMS.some((site) => site === value);
 }

@@ -57,6 +57,7 @@ describe('/api/vibes', () => {
           body: JSON.stringify({
             brief:
               'Social listening for Nothing Phone launch with #LaunchDay, @nothing, and https://nothing.tech/',
+            platforms: ['youtube', 'reddit'],
             hashtags: ['#LaunchDay'],
             accounts: ['@nothing'],
             sourceLinks: ['https://nothing.tech/'],
@@ -80,6 +81,7 @@ describe('/api/vibes', () => {
     expect(mocks.refreshEventRecap).toHaveBeenCalledWith(
       expect.objectContaining({
         eventId: 'nothing-phone-launch',
+        platforms: ['youtube'],
         extraQuerySet: expect.arrayContaining(['@nothing "Nothing Phone launch"']),
         sourceUrls: ['https://nothing.tech/'],
       })

@@ -11,6 +11,7 @@ import type {
   EventVoice,
 } from './types';
 import { monidPostForStorage } from './monid';
+import { currentPost } from './monid-metadata';
 import { listEventRunEvents } from './run-events';
 import { findEventCaptureRun } from './capture-export';
 
@@ -78,6 +79,7 @@ const eventRecapsApi = (anyApi as unknown as {
 export async function getEventBundle(eventId: string): Promise<EventRecapBundle | null> {
   const bundle = await loadEventBundle(eventId);
   if (!bundle) return null;
+  bundle.posts = bundle.posts.filter(currentPost).map(monidPostForStorage);
   bundle.runEvents = await listEventRunEvents(eventId, { limit: 400 });
   bundle.captureRun = findEventCaptureRun(eventId) ?? undefined;
   return bundle;
@@ -303,14 +305,23 @@ export async function saveRunFinish(run: EventScrapeRun): Promise<void> {
   }
 }
 
+export function mergePosts(existing: EventPost[], incoming: EventPost[]): EventPost[] {
+  const merged = new Map<string, EventPost>();
+  for (const post of [...existing, ...incoming]) {
+    // TikTok references have no retained URL.
+    merged.set(post.source === 'monid' && !post.url ? post.postId : post.url, post);
+  }
+  return Array.from(merged.values());
+}
+
 export async function savePosts(eventId: string, incoming: EventPost[]): Promise<void> {
-  const posts = incoming.map(monidPostForStorage);
+  const posts = incoming.filter(currentPost).map(monidPostForStorage);
   const state = memory();
-  const existing = state.posts.get(eventId) ?? [];
-  const byUrl = new Map(existing.map((post) => [post.url, post]));
-  for (const post of posts) byUrl.set(post.url, post);
-  state.posts.set(eventId, Array.from(byUrl.values()).sort((a, b) => b.reachScore - a.reachScore));
+  const existing = (state.posts.get(eventId) ?? []).filter(currentPost);
   const convex = convexClient();
+  // A fallback cache must not resurrect a Monid post deleted in Convex.
+  const cached = mergePosts(existing, posts).filter((post) => !convex || post.source !== 'monid');
+  state.posts.set(eventId, cached.sort((a, b) => b.reachScore - a.reachScore));
   if (!convex || posts.length === 0) return;
   try {
     await convex.mutation(eventRecapsApi.upsertPosts as never, { posts } as never);

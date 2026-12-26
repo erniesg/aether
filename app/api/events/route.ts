@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { authorizeEventApiRequest } from '@/lib/research/event-recap/api-auth';
 import { createEventRecap, refreshEventRecap } from '@/lib/research/event-recap/pipeline';
-import { isEventPlatform } from '@/lib/research/event-recap/types';
+import { eventRequestPlatforms } from '@/lib/research/event-recap/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -68,10 +68,11 @@ export async function POST(request: Request) {
 
     const bundle = await refreshEventRecap({
       eventId: event.eventId,
-      liveMode: body.liveMode === 'tinyfish' || body.liveMode === 'mock' ? body.liveMode : undefined,
-      platforms: Array.isArray(body.platforms)
-        ? body.platforms.filter(isEventPlatform)
-        : undefined,
+      liveMode:
+        body.socialProvider === 'monid' && (body.liveMode === 'tinyfish' || body.liveMode === 'mock')
+          ? body.liveMode
+          : undefined,
+      platforms: eventRequestPlatforms(body.platforms, body.socialProvider),
       targetItemsPerPlatform:
         typeof body.targetItemsPerPlatform === 'number'
           ? body.targetItemsPerPlatform
@@ -104,6 +105,7 @@ export async function POST(request: Request) {
           ? body.linkedinMode
           : undefined,
       socialProvider: body.socialProvider === 'monid' ? 'monid' : undefined,
+      ...(body.socialProvider === 'monid' && { signal: request.signal }),
       xProvider:
         body.xProvider === 'official' ||
         body.xProvider === 'apify' ||

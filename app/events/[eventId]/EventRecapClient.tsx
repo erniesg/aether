@@ -109,7 +109,13 @@ export default function EventRecapClient({
       ? lastRun
       : undefined;
 
-  async function refresh() {
+  // A prior mock schedule must never start live collection after switching to Monid.
+  const lastDefault = bundle?.runs.find(
+    (run) => run.provider === 'event-recap-providers' || run.provider === 'tinyfish-mock'
+  );
+  const autoRefresh = !monidRun || lastDefault?.mode === 'tinyfish';
+
+  async function refresh(monid?: EventScrapeRun) {
     setRefreshing(true);
     setError(null);
     try {
@@ -119,7 +125,7 @@ export default function EventRecapClient({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(await auth.getAuthHeaders()) },
           body: JSON.stringify(
-            monidRun ? { socialProvider: 'monid', platforms: monidRun.platforms } : {}
+            monid ? { socialProvider: 'monid', platforms: monid.platforms } : {}
           ),
         }
       );
@@ -145,14 +151,14 @@ export default function EventRecapClient({
     const interval = window.setInterval(() => {
       if (!bundle) return;
       if (bundle.event.status === 'refreshing') void load();
-      // Monid is opt-in on every refresh. Never use the default providers for it on a timer.
-      if (!monidRun && bundle.event.nextRefreshAt && Date.now() >= bundle.event.nextRefreshAt) {
+      // Keep an existing default schedule, but never start one for a Monid-only report.
+      if (autoRefresh && bundle.event.nextRefreshAt && Date.now() >= bundle.event.nextRefreshAt) {
         void refresh();
       }
     }, 15000);
     return () => window.clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eventId, bundle?.event.status, bundle?.event.nextRefreshAt, monidRun?.runId]);
+  }, [eventId, bundle?.event.status, bundle?.event.nextRefreshAt, autoRefresh]);
 
   async function autoCapture(runId: string, perPlatform: number) {
     setCapturePending(true);
@@ -287,14 +293,19 @@ export default function EventRecapClient({
               capture failed
             </Chip>
           ) : null}
+          {monidRun && (
+            <Button variant="subtle" size="sm" onClick={() => refresh(monidRun)} disabled={refreshing}>
+              refresh Monid
+            </Button>
+          )}
           <Button
             variant="subtle"
             size="sm"
             icon={<RefreshCw size={14} strokeWidth={1.75} />}
-            onClick={refresh}
+            onClick={() => refresh()}
             disabled={refreshing}
           >
-            {refreshing ? 'refreshing' : monidRun ? 'refresh Monid' : 'refresh'}
+            {refreshing ? 'refreshing' : monidRun ? 'refresh defaults' : 'refresh'}
           </Button>
           <VibesShareMenu
             {...shareProps}
@@ -1386,7 +1397,7 @@ function PostList({
                 {formatDateTime(post.postedAt)}
               </span>
             ) : null}
-            <ScoreBadge value={post.reachScore} />
+            {post.source !== 'monid' && <ScoreBadge value={post.reachScore} />}
             {capture ? (
               <Chip
                 tone={capture.status === 'failed' ? 'warn' : 'ok'}
@@ -1397,18 +1408,22 @@ function PostList({
                 📷 {capture.status === 'failed' ? 'fail' : 'capture'}
               </Chip>
             ) : null}
-            <a
-              href={post.url}
-              target="_blank"
-              rel="noreferrer"
-              className="ml-auto inline-flex min-w-0 items-center gap-1 text-ink-dim hover:text-accent"
-              aria-label="open post"
-            >
-              {post.source === 'monid' && !post.text ? (
-                <span className="truncate font-mono text-xs">{post.url}</span>
-              ) : null}
-              <ExternalLink size={14} strokeWidth={1.75} />
-            </a>
+            {post.url ? (
+              <a
+                href={post.url}
+                target="_blank"
+                rel="noreferrer"
+                className="ml-auto inline-flex min-w-0 items-center gap-1 text-ink-dim hover:text-accent"
+                aria-label="open post"
+              >
+                {post.source === 'monid' && !post.text ? (
+                  <span className="truncate font-mono text-xs">{post.url}</span>
+                ) : null}
+                <ExternalLink size={14} strokeWidth={1.75} />
+              </a>
+            ) : (
+              <span className="font-mono text-xs text-ink-dim">{post.postId}</span>
+            )}
           </div>
           {capture && capture.screenshotRelPath && capture.status !== 'failed' ? (
             <CaptureThumbnail
@@ -1535,8 +1550,8 @@ function PostInfo({ post, debug }: { post: EventPost; debug: boolean }) {
             ['posted', post.postedAt ? formatDateTime(post.postedAt) : undefined],
             ['captured', formatDateTime(post.capturedAt)],
             ['updated', formatDateTime(post.updatedAt)],
-            ['raw engagement', engagement(post.metrics).toFixed(3)],
-            ['engagement score', <ScoreBadge value={post.reachScore} precision={3} />],
+            ['raw engagement', post.source === 'monid' ? undefined : engagement(post.metrics).toFixed(3)],
+            ['engagement score', post.source === 'monid' ? undefined : <ScoreBadge value={post.reachScore} precision={3} />],
           ]}
         />
 
@@ -2190,18 +2205,20 @@ function TimelineLens({ posts }: { posts: EventPost[] }) {
                       {post.platform}
                     </Chip>
                     <span className="font-mono text-xs text-ink-dim">
-                      {post.authorHandle ?? post.authorName}
+                      {post.source === 'monid' ? post.postId : post.authorHandle ?? post.authorName}
                     </span>
-                    <ScoreBadge value={post.reachScore} className="ml-auto" />
-                    <a
-                      href={post.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-ink-dim hover:text-accent"
-                      aria-label="open timeline reference"
-                    >
-                      <ExternalLink size={14} strokeWidth={1.75} />
-                    </a>
+                    {post.source !== 'monid' && <ScoreBadge value={post.reachScore} className="ml-auto" />}
+                    {post.url && (
+                      <a
+                        href={post.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-ink-dim hover:text-accent"
+                        aria-label="open timeline reference"
+                      >
+                        <ExternalLink size={14} strokeWidth={1.75} />
+                      </a>
+                    )}
                   </div>
                   <p className="mt-2 text-sm leading-6 text-ink-muted">
                     {post.text.slice(0, 220)}

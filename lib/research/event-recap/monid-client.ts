@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { reserveMonidAttempt } from './monid-budget';
 
 const limit = (max: number) => z.number().int().min(1).max(max).optional();
 const handle = z.string().min(1).max(200);
@@ -94,7 +95,7 @@ export function getMonidBudget() {
 
 function reserve() {
   const budget = getMonidBudget();
-  if (costBlocked) throw new Error('Monid stopped after a positive cost');
+  if (costBlocked) throw new Error('Monid stopped after an unexpected or unknown cost');
   if (budget.retryAfterSeconds)
     throw new Error(`Monid RATE_LIMITED. Wait ${budget.retryAfterSeconds}s`);
   if (budget.hourUsed >= budget.hourLimit) throw new Error('Monid local hourly budget exhausted');
@@ -138,7 +139,7 @@ interface MonidResponse {
   code?: string;
   status?: string;
   outcome?: string;
-  cost?: { value?: number | string };
+  cost?: { value?: number | string | null } | null;
   retryAfterSeconds?: number;
   retryAfter?: number;
   error?: { code?: string; retryAfterSeconds?: number };
@@ -146,15 +147,18 @@ interface MonidResponse {
   output?: unknown;
 }
 
+export class MonidOutputError extends Error {}
+
 // Platform collectors run in parallel. Wait for the preceding Monid response
 // so a cost stop or cooldown takes effect before any other request starts.
-let pending = Promise.resolve();
+const attemptTimeout = 15_000;
+let pending: { done: Promise<void>; until: number } | undefined;
 
 export async function runMonid<E extends MonidEndpoint>(
   endpoint: E,
   input: z.input<(typeof inputs)[E]>,
   fetcher: typeof fetch = fetch,
-  options: { includeMonidContentForRun?: boolean } = {}
+  options: { includeMonidContentForRun?: boolean; signal?: AbortSignal } = {}
 ): Promise<{ output: unknown; budget: ReturnType<typeof getMonidBudget> }> {
   if (!MONID_ENDPOINTS.includes(endpoint)) throw new Error('Monid endpoint not allowed');
   const fields = inputs[endpoint].strict().safeParse(input);
@@ -162,17 +166,49 @@ export async function runMonid<E extends MonidEndpoint>(
   const key = serverKey();
   if (!key) throw new Error('Monid is not configured');
   const body = JSON.stringify({ provider: 'sft', endpoint, input: fields.data });
+  const { signal } = options;
   const includeContent = options.includeMonidContentForRun === true;
-  const request = pending.then(() => dispatch(body, key, fetcher, includeContent));
-  // Keep only completion state in the queue, never a result or a rejection.
-  pending = request.then(
-    () => undefined,
-    () => undefined
-  );
-  return request;
+  // A cancelled worker request may take its timers with it. Each waiter owns
+  // its timeout and rechecks the slot in case another waiter acquired it.
+  while (pending && !signal?.aborted) {
+    const owner = pending;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      owner.done,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, Math.max(0, owner.until - Date.now()));
+      }),
+    ]);
+    clearTimeout(timer);
+    if (pending === owner) pending = undefined;
+  }
+  if (signal?.aborted) throw new Error('Monid request cancelled');
+  const until = Date.now() + 2 * attemptTimeout;
+  const request = dispatch(body, key, fetcher, includeContent, until, signal);
+  pending = {
+    done: request.then(
+      () => undefined,
+      () => undefined
+    ),
+    until,
+  };
+  const response = await request;
+  if (!endpoint.endsWith('/search') || Array.isArray(response.output)) return response;
+  const wrapper = response.output as Record<string, unknown> | null;
+  const rows = ['posts', 'videos', 'items', 'results', 'data']
+    .map((key) => wrapper?.[key]).find(Array.isArray);
+  if (!rows) throw new MonidOutputError('Monid search failed: expected a list of posts or videos');
+  return { ...response, output: rows };
 }
 
-async function dispatch(body: string, key: string, fetcher: typeof fetch, includeContent: boolean) {
+async function dispatch(
+  body: string,
+  key: string,
+  fetcher: typeof fetch,
+  includeContent: boolean,
+  until: number,
+  signal?: AbortSignal
+) {
   const headers = {
     Authorization: `Bearer ${key}`,
     'Content-Type': 'application/json',
@@ -180,29 +216,48 @@ async function dispatch(body: string, key: string, fetcher: typeof fetch, includ
   };
 
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (Date.now() >= until) throw new Error('Monid request timed out');
     reserve();
+    const release = await reserveMonidAttempt();
     let response: Response;
     let data: MonidResponse;
     try {
-      response = await fetcher('https://api.monid.ai/v1/run', {
-        method: 'POST',
-        headers,
-        body,
-        cache: 'no-store',
-        redirect: 'error',
-        signal: AbortSignal.timeout(15_000),
-      });
-      data = (await response.json().catch(() => null)) ?? {};
-    } catch {
-      // Transport errors may quote the request headers.
-      if (attempt === 0) continue;
-      throw new Error('Monid request failed or timed out');
-    }
+      if (Date.now() >= until) throw new Error('Monid request timed out');
+      if (signal?.aborted) throw new Error('Monid request cancelled');
+      const timeout = AbortSignal.timeout(Math.min(attemptTimeout, until - Date.now()));
+      try {
+        response = await fetcher('https://api.monid.ai/v1/run', {
+          method: 'POST',
+          headers,
+          body,
+          cache: 'no-store',
+          redirect: 'error',
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        });
+        data = (await response.json().catch(() => null)) ?? {};
+      } catch (error) {
+        // Transport errors may quote the request headers.
+        if (signal?.aborted || (error instanceof Error && error.name === 'AbortError'))
+          throw new Error('Monid request cancelled');
+        if (attempt === 0) continue;
+        throw new Error('Monid request failed or timed out');
+      }
 
-    const cost = Number(data.cost?.value);
-    if (cost > 0) {
-      costBlocked = true;
-      throw new Error(`Monid stopped after unexpected cost ${cost}`);
+      const cost = data.cost?.value;
+      if (
+        cost !== 0 &&
+        (data.cost !== undefined || data.outcome === 'SUCCEEDED' || data.outcome === 'SUCCESS')
+      ) {
+        costBlocked = true;
+        const amount = Number(cost);
+        throw new Error(
+          amount > 0
+            ? `Monid stopped after unexpected cost ${amount}`
+            : 'Monid stopped: unknown cost'
+        );
+      }
+    } finally {
+      await release(costBlocked);
     }
     const providerError = data.providerResponse?.error?.error;
     if (
@@ -234,11 +289,12 @@ async function dispatch(body: string, key: string, fetcher: typeof fetch, includ
     if (
       !response.ok ||
       data.status !== 'COMPLETED' ||
-      (data.outcome !== 'SUCCEEDED' && data.outcome !== 'SUCCESS') ||
-      cost !== 0 ||
-      data.output === undefined
+      (data.outcome !== 'SUCCEEDED' && data.outcome !== 'SUCCESS')
     ) {
       throw new Error(`Monid run failed (HTTP ${response.status})`);
+    }
+    if (data.output === undefined) {
+      throw new MonidOutputError('Monid returned no output, expected a result object or list');
     }
     if (JSON.stringify(data.output).includes(key)) throw new Error('Monid returned unsafe data');
     return {

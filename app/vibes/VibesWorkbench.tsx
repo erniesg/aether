@@ -121,6 +121,7 @@ export default function VibesWorkbench({
       accounts,
       sourceLinks,
       platforms,
+      socialProvider: useMonid ? 'monid' : undefined,
     };
   }
 
@@ -183,7 +184,6 @@ export default function VibesWorkbench({
         body: JSON.stringify({
           ...seedBody(),
           liveMode,
-          socialProvider: useMonid ? 'monid' : undefined,
           targetItemsPerPlatform: targetItems,
           maxItemsPerPlatform: targetItems,
           includeMedia: true,

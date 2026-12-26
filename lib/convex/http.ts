@@ -20,7 +20,7 @@ import type {
 
 let httpClient: ConvexHttpClient | null = null;
 
-function getHttpClient(): ConvexHttpClient | null {
+export function getHttpClient(): ConvexHttpClient | null {
   const url = process.env.NEXT_PUBLIC_CONVEX_URL;
   if (!url) return null;
   if (!httpClient) {

@@ -1,6 +1,7 @@
-import { getMonidBudget, isMonidConfigured, runMonid } from './monid-client';
+import { MonidOutputError, getMonidBudget, isMonidConfigured, runMonid } from './monid-client';
 import type { EventPost, MonidPlatform, PlatformScrapeResult } from './types';
-import { makePostId, normalizeQuerySet } from './utils';
+import { monidLink } from './monid-metadata';
+import { normalizeQuerySet } from './utils';
 
 export interface MonidSearchInput {
   platform: MonidPlatform;
@@ -10,6 +11,8 @@ export interface MonidSearchInput {
   maxItems: number;
   maxQueries?: number;
   seenPostUrls?: string[];
+  seenPostIds?: string[];
+  signal?: AbortSignal;
   /** Untrusted post text and author data for this run only. Never persist these fields. */
   includeMonidContentForRun?: boolean;
 }
@@ -29,11 +32,18 @@ export async function searchPlatformViaMonid(
     return result();
   }
 
-  const options = { includeMonidContentForRun: input.includeMonidContentForRun === true };
-  const seen = new Set((input.seenPostUrls ?? []).map((url) => postUrl(platform, url)));
+  const options = {
+    includeMonidContentForRun: input.includeMonidContentForRun === true,
+    signal: input.signal,
+  };
+  const seen = new Set(input.seenPostIds);
+  for (const url of input.seenPostUrls ?? []) {
+    const id = postIdFromUrl(platform, url);
+    if (id) seen.add(id);
+  }
   const start = Date.parse(input.windowStart);
   const end = Date.parse(input.windowEnd);
-  const queries = normalizeQuerySet(input.querySet, Math.max(0, input.maxQueries ?? 6));
+  const queries = normalizeQuerySet(input.querySet, Math.max(0, Math.min(6, input.maxQueries ?? 6)));
   for (const term of queries) {
     if (posts.length >= input.maxItems) break;
     const limit = Math.min(searchLimits[platform], input.maxItems - posts.length);
@@ -52,26 +62,28 @@ export async function searchPlatformViaMonid(
           : await runMonid(`/free/${platform}/search`, { query, limit }, fetcher, options);
       output = response.output;
     } catch (error) {
+      if (error instanceof MonidOutputError) throw error;
       // The client only raises sanitized diagnostics. Stop the query loop on any failure.
       warnings.push(error instanceof Error ? error.message : 'Monid search failed');
       break;
     }
 
     const readAt = Date.now();
-    for (const item of searchRows(output)) {
+    for (const item of output as unknown[]) {
       if (posts.length >= input.maxItems) break;
       const row = record(item);
-      const url = postUrl(platform, string(row.url));
-      if (!url || seen.has(url)) continue;
+      const postId = postIdFromUrl(platform, string(row.url));
+      if (!postId || seen.has(postId)) continue;
+      const url = monidLink(platform, postId);
+      if (url === undefined) continue;
       const time = Date.parse(string(row.postedAt));
       // Some YouTube search results have no publication time.
       if (time < start || time > end) continue;
-      seen.add(url);
-      const id = string(row.id);
+      seen.add(postId);
       const author = record(row.channel ?? row.author);
       const handle = (string(author.handle) || string(row.author)).replace(/^@/, '');
       posts.push({
-        postId: /^[\w-]+$/.test(id) ? `${platform}_${id}` : makePostId(platform, url, ''),
+        postId,
         platform,
         url,
         source: 'monid',
@@ -105,7 +117,7 @@ export function monidPostForStorage(post: EventPost): EventPost {
     eventId: post.eventId,
     runId: post.runId,
     platform: post.platform,
-    url: post.url,
+    url: monidLink(post.platform, post.postId) ?? '',
     source: 'monid',
     readAt: post.readAt,
     postedAt: post.postedAt,
@@ -121,13 +133,7 @@ export function monidPostForStorage(post: EventPost): EventPost {
   };
 }
 
-function searchRows(output: unknown): unknown[] {
-  if (Array.isArray(output)) return output;
-  const data = record(output);
-  return [data.posts, data.videos, data.items, data.results, data.data].find(Array.isArray) ?? [];
-}
-
-function postUrl(platform: MonidPlatform, value: string): string | undefined {
+function postIdFromUrl(platform: MonidPlatform, value: string): string | undefined {
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return;
@@ -138,11 +144,14 @@ function postUrl(platform: MonidPlatform, value: string): string | undefined {
         host === 'youtu.be'
           ? url.pathname.slice(1)
           : (url.searchParams.get('v') ?? url.pathname.match(/^\/(?:shorts|embed)\/([^/]+)/)?.[1]);
-      if (id && /^[\w-]+$/.test(id)) return `https://www.youtube.com/watch?v=${id}`;
+      if (id && /^[\w-]+$/.test(id)) return `youtube_${id}`;
       return;
     }
     if (host !== `${platform}.com`) return;
-    return url.origin + url.pathname;
+    const id = platform === 'reddit'
+      ? url.pathname.match(/^\/(?:r\/[^/]+\/)?comments\/([a-z0-9]+)(?:\/|$)/i)?.[1]
+      : url.pathname.match(/^\/@[^/]+\/(?:video|photo)\/(\d+)\/?$/)?.[1];
+    if (id) return `${platform}_${id}`;
   } catch {
     return;
   }

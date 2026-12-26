@@ -104,6 +104,43 @@ describe('/api/events auth gate', () => {
     expect(mocks.refreshEventRecap).not.toHaveBeenCalled();
   });
 
+  it.each(['mock', 'tinyfish'])('keeps the stored mode when creating over an existing event with %s', async (liveMode) => {
+    const { POST } = await import('@/app/api/events/route');
+    mocks.createEventRecap.mockResolvedValueOnce({
+      eventId: 'existing',
+      liveMode: liveMode === 'mock' ? 'tinyfish' : 'mock',
+    });
+    const res = await withDailyLimit('1', () => POST(
+      new Request('http://localhost/api/events', {
+        method: 'POST',
+        headers: { 'x-vibes-dev-user': `create-existing-${liveMode}` },
+        body: JSON.stringify({ name: 'Existing', liveMode, platforms: ['x', 'reddit'] }),
+      })
+    ));
+    expect(res.status).toBe(200);
+    expect(mocks.createEventRecap).toHaveBeenCalledWith(expect.objectContaining({ liveMode }));
+    expect(mocks.refreshEventRecap.mock.calls[0][0].platforms).toEqual(['x']);
+    expect(mocks.refreshEventRecap.mock.calls[0][0].liveMode).toBeUndefined();
+  });
+
+  it.each(['refresh', 'existing/refresh'])('ignores mock on /api/events/%s without Monid', async (path) => {
+    const { POST } = path === 'refresh'
+      ? await import('@/app/api/events/refresh/route')
+      : await import('@/app/api/events/[eventId]/refresh/route');
+    const eventId = 'existing';
+    const res = await withDailyLimit('1', () => POST(
+      new Request(`http://localhost/api/events/${path}`, {
+        method: 'POST',
+        headers: { 'x-vibes-dev-user': `mock-${path}` },
+        body: JSON.stringify({ eventId, liveMode: 'mock', platforms: ['x', 'tiktok'] }),
+      }),
+      { params: Promise.resolve({ eventId }) }
+    ));
+    expect(res.status).toBe(200);
+    expect(mocks.refreshEventRecap.mock.calls[0][0].platforms).toEqual(['x']);
+    expect(mocks.refreshEventRecap.mock.calls[0][0].liveMode).toBeUndefined();
+  });
+
   it('requires auth before warming a LinkedIn TinyFish session', async () => {
     const { POST } = await import('@/app/api/events/linkedin-session/route');
     const res = await POST(

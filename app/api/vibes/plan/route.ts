@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { buildVibesPlan } from '@/lib/research/vibes/plan';
-import { isEventPlatform, type EventPlatform } from '@/lib/research/event-recap/types';
+import { eventRequestPlatforms } from '@/lib/research/event-recap/types';
 import { authorizeVibesRequest, vibesAuthResponse } from '@/lib/research/vibes/access';
 
 export const runtime = 'nodejs';
@@ -13,11 +13,6 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function stringArray(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value.filter((item): item is string => typeof item === 'string');
-}
-
-function platforms(value: unknown): EventPlatform[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.filter(isEventPlatform);
 }
 
 export async function POST(request: Request) {
@@ -40,7 +35,7 @@ export async function POST(request: Request) {
     hashtags: stringArray(body.hashtags),
     accounts: stringArray(body.accounts),
     sourceLinks: stringArray(body.sourceLinks),
-    platforms: platforms(body.platforms),
+    platforms: eventRequestPlatforms(body.platforms, body.socialProvider),
     maxQueries: typeof body.maxQueries === 'number' ? body.maxQueries : undefined,
   });
 

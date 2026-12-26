@@ -165,6 +165,7 @@ describe('POST /api/events/captures', () => {
           },
           body: JSON.stringify({
             eventId: 'captures-happy',
+            platforms: ['x', 'reddit'],
             all: true,
             runId: 'scrape_runX',
             perPlatform: 25,
@@ -184,6 +185,7 @@ describe('POST /api/events/captures', () => {
         expect.objectContaining({
           runId: 'scrape_runX',
           eventId: 'captures-happy',
+          platforms: ['x'],
           all: true,
           perPlatform: 25,
           resume: true,

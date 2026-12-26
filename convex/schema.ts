@@ -466,6 +466,15 @@ export default defineSchema({
     .index('by_run_id', ['runId'])
     .index('by_event', ['eventId']),
 
+  monidBudget: defineTable({
+    calls: v.array(v.number()),
+    day: v.string(),
+    dayUsed: v.number(),
+    costBlocked: v.boolean(),
+    lease: v.optional(v.string()),
+    leaseUntil: v.optional(v.number()),
+  }),
+
   eventPost: defineTable({
     postId: v.string(),
     eventId: v.string(),
@@ -501,6 +510,8 @@ export default defineSchema({
   })
     .index('by_event', ['eventId'])
     .index('by_event_platform', ['eventId', 'platform'])
+    .index('by_event_post', ['eventId', 'postId'])
+    .index('by_source_read', ['source', 'readAt'])
     .index('by_event_url', ['eventId', 'url']),
 
   eventTheme: defineTable({

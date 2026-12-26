@@ -63,7 +63,7 @@ describe('/api/vibes/estimate', () => {
           },
           body: JSON.stringify({
             brief: 'Track AI Engineer Summit Singapore across X and LinkedIn. Add @aiDotEngineer, #AIE2026.',
-            platforms: ['x', 'linkedin'],
+            platforms: ['x', 'linkedin', 'tiktok'],
           }),
         })
       );
@@ -79,7 +79,7 @@ describe('/api/vibes/estimate', () => {
     expect(mocks.estimateEventCounts).toHaveBeenCalledWith(
       expect.objectContaining({
         querySet: expect.arrayContaining([expect.any(String)]),
-        platforms: expect.arrayContaining(['x', 'linkedin']),
+        platforms: ['x', 'linkedin'],
       })
     );
   });

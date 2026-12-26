@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createEventRecap, refreshEventRecap } from '@/lib/research/event-recap/pipeline';
 import { toPublicEventBundle } from '@/lib/research/event-recap/public-bundle';
-import { MONID_PLATFORMS, isEventPlatform, type EventPlatform } from '@/lib/research/event-recap/types';
+import { MONID_PLATFORMS, eventRequestPlatforms } from '@/lib/research/event-recap/types';
 import { authorizeVibesRequest, vibesAuthResponse } from '@/lib/research/vibes/access';
 import { buildVibesPlan } from '@/lib/research/vibes/plan';
 
@@ -18,11 +18,6 @@ function stringArray(value: unknown): string[] | undefined {
   return value.filter((item): item is string => typeof item === 'string');
 }
 
-function platforms(value: unknown): EventPlatform[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.filter(isEventPlatform);
-}
-
 function numberValue(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
@@ -35,7 +30,7 @@ export async function POST(request: Request) {
 
   try {
     const socialProvider = body.socialProvider === 'monid' ? 'monid' : undefined;
-    const sites = platforms(body.platforms);
+    const sites = eventRequestPlatforms(body.platforms, body.socialProvider);
     const plan = buildVibesPlan({
       brief: body.brief,
       subject: typeof body.subject === 'string' ? body.subject : undefined,
@@ -106,6 +101,7 @@ export async function POST(request: Request) {
       contextHint: plan.contextHint,
       platforms: plan.platforms,
       socialProvider,
+      ...(socialProvider === 'monid' && { signal: request.signal }),
       daysBefore,
       daysAfter,
       liveMode,

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { authorizeEventApiRequest } from '@/lib/research/event-recap/api-auth';
 import { estimateEventCounts } from '@/lib/research/event-recap/counts';
-import { isEventPlatform, type EventPlatform } from '@/lib/research/event-recap/types';
+import { eventRequestPlatforms } from '@/lib/research/event-recap/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,11 +9,6 @@ export const maxDuration = 120;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
-
-function platforms(value: unknown): EventPlatform[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.filter(isEventPlatform);
 }
 
 export async function POST(request: Request) {
@@ -27,13 +22,14 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
+  const platforms = eventRequestPlatforms(body.platforms, body.socialProvider);
   const authResponse = await authorizeEventApiRequest(request, {
     route: '/api/events/counts',
     action: 'estimate-counts',
     metadata: {
       eventId: typeof body.eventId === 'string' ? body.eventId : undefined,
       eventName: typeof body.eventName === 'string' ? body.eventName : undefined,
-      platformCount: platforms(body.platforms)?.length ?? 0,
+      platformCount: platforms?.length ?? 0,
       queryCount: Array.isArray(body.querySet)
         ? body.querySet.filter((item): item is string => typeof item === 'string').length
         : 0,
@@ -49,7 +45,7 @@ export async function POST(request: Request) {
       querySet: Array.isArray(body.querySet)
         ? body.querySet.filter((item): item is string => typeof item === 'string')
         : undefined,
-      platforms: platforms(body.platforms),
+      platforms,
       windowStart: typeof body.windowStart === 'string' ? body.windowStart : undefined,
       windowEnd: typeof body.windowEnd === 'string' ? body.windowEnd : undefined,
       maxQueries: typeof body.maxQueries === 'number' ? body.maxQueries : undefined,
