@@ -19,8 +19,8 @@ const tool: Anthropic.Messages.Tool = {
       },
       platforms: {
         type: 'array',
-        items: { type: 'string', enum: ['x', 'linkedin', 'youtube'] },
-        description: 'Optional platform subset. Defaults to X, LinkedIn, and YouTube.',
+        items: { type: 'string', enum: ['x', 'linkedin', 'youtube', 'reddit', 'tiktok'] },
+        description: 'Optional platform subset. Defaults to X, LinkedIn and YouTube. Selecting Monid defaults to Reddit, TikTok and YouTube.',
       },
       maxItemsPerPlatform: {
         type: 'number',
@@ -53,6 +53,11 @@ const tool: Anthropic.Messages.Tool = {
         enum: ['search-fetch', 'browser-direct', 'apify'],
         description:
           'LinkedIn collection mode. apify uses HarvestAPI LinkedIn Post Search for bulk public posts, engagement metadata, comments/reactions when requested, and media URLs while skipping stored activity IDs; search-fetch is cheaper indexed URL fanout; browser-direct spends TinyFish Agent credits, uses Vault/profile, can follow warm_linkedin_session human handoff, and captures visible metadata/views/impressions only when LinkedIn renders them before the remote session expires.',
+      },
+      socialProvider: {
+        type: 'string',
+        enum: ['monid'],
+        description: 'Only when explicitly requested, use Monid for Reddit, TikTok and YouTube. Returns links, counts and times only.',
       },
       xProvider: {
         type: 'string',

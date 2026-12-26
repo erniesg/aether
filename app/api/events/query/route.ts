@@ -61,6 +61,8 @@ export async function POST(request: Request) {
     count: posts.length,
     posts: posts.map((post) => ({
       postId: post.postId,
+      source: post.source,
+      readAt: post.readAt,
       platform: post.platform,
       url: post.url,
       authorName: post.authorName,

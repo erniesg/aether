@@ -1,5 +1,6 @@
 import { mutationGeneric, queryGeneric } from 'convex/server';
-import { v } from 'convex/values';
+import { v, type Infer } from 'convex/values';
+import { EVENT_PLATFORM } from './eventRecapValidators';
 
 const LEVEL = v.union(
   v.literal('debug'),
@@ -7,7 +8,6 @@ const LEVEL = v.union(
   v.literal('warn'),
   v.literal('error')
 );
-const PLATFORM = v.union(v.literal('x'), v.literal('linkedin'), v.literal('youtube'));
 
 interface RunEventDoc {
   _id: unknown;
@@ -16,7 +16,7 @@ interface RunEventDoc {
   tag: string;
   level: 'debug' | 'info' | 'warn' | 'error';
   message: string;
-  platform?: 'x' | 'linkedin' | 'youtube';
+  platform?: Infer<typeof EVENT_PLATFORM>;
   data?: unknown;
   ts: number;
 }
@@ -47,7 +47,7 @@ export const recordRunEvent = mutationGeneric({
     tag: v.string(),
     level: LEVEL,
     message: v.string(),
-    platform: v.optional(PLATFORM),
+    platform: v.optional(EVENT_PLATFORM),
     data: v.optional(v.any()),
     ts: v.number(),
   },

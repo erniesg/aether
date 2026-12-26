@@ -1,5 +1,5 @@
 import {
-  emptyEventPlatformCounts,
+  countEventPlatforms,
   type EventExpansionAnchor,
   type EventExpansionAnchorKind,
   type EventExpansionPlan,
@@ -134,10 +134,9 @@ export function deriveExpansionPlan(
     : DEFAULT_SINGLE_TOKEN_ENTITY_ALLOWLIST;
   const eventTokens = new Set([...tokenize(eventName), ...STRONG_TERMS]);
   const candidates = new Map<string, Candidate>();
-  const platformCounts: Record<EventPlatform, number> = emptyEventPlatformCounts();
+  const platformCounts = countEventPlatforms(posts);
 
   for (const post of posts) {
-    platformCounts[post.platform] += 1;
     const relevance = relevanceScore(post, eventTokens);
     const classification = classifyConversationPost(post);
     const noisy = isHiringNoise(post) || classification.intent === 'announcement';

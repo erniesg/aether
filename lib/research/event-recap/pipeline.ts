@@ -1,4 +1,6 @@
 import { analyzePosts } from './analyze';
+import { monidPostForStorage, searchPlatformViaMonid } from './monid';
+import { getMonidBudget } from './monid-client';
 import {
   isApifyConfigured,
   searchLinkedInViaApify,
@@ -36,6 +38,9 @@ import {
 } from './x-api';
 import {
   EVENT_PLATFORMS,
+  MONID_PLATFORMS,
+  isEventPlatform,
+  isMonidPlatform,
   emptyEventPlatformCounts,
   type EventPlatform,
   type EventExpansionPlan,
@@ -50,8 +55,6 @@ import {
 import { logEventRunEvent } from './run-events';
 import { clampConfig, eventWindow, normalizeQuerySet, scorePostsByPlatform } from './utils';
 import { searchYouTubeVideos } from './youtube';
-
-const PLATFORMS: EventPlatform[] = [...EVENT_PLATFORMS];
 
 type LinkedInRefreshMode = 'search-fetch' | 'browser-direct' | 'apify' | 'contextdev';
 type XRefreshProvider = 'official' | 'apify' | 'xquik' | 'contextdev';
@@ -73,6 +76,7 @@ interface RefreshEventRecapInput extends Partial<EventRecapConfig> {
   maxYouTubeCommentsPerVideo?: number;
   maxYouTubeLiveChatMessagesPerVideo?: number;
   seenPostUrls?: string[];
+  socialProvider?: 'monid';
   xProvider?: XRefreshProvider;
   apifyActorId?: string;
   apifySort?: ApifyXSort;
@@ -162,7 +166,16 @@ export async function refreshEventRecap(
       platform: extra?.platform,
       data: extra?.data,
     });
-  const platforms = sanitizePlatforms(input.platforms);
+  const selectMonid = !isMock && input.socialProvider === 'monid';
+  const defaults = selectMonid ? MONID_PLATFORMS : EVENT_PLATFORMS;
+  const requested = input.platforms?.filter(isEventPlatform);
+  const platforms = [...new Set<EventPlatform>(requested?.length ? requested : defaults)];
+  const usesMonid = selectMonid && platforms.some(isMonidPlatform);
+  const source = usesMonid ? { socialProvider: 'monid' as const } : {};
+  // Monid-only refreshes must not require or spend TinyFish credentials.
+  const localResolution = platforms.every((site) =>
+    site === 'reddit' || site === 'tiktok' || (selectMonid && site === 'youtube')
+  );
   logRun(
     'plan.ready',
     `frontier received — ${input.extraQuerySet?.length ?? 0} seed queries · ` +
@@ -192,10 +205,22 @@ export async function refreshEventRecap(
   );
   let resolution: EventResolution;
   try {
-    resolution =
-      config.liveMode === 'tinyfish'
-        ? await resolveEventViaTinyFish(config)
-        : mockResolveEvent(config.name, config.contextHint);
+    if (isMock) {
+      resolution = mockResolveEvent(config.name, config.contextHint);
+    } else if (localResolution) {
+      resolution = {
+        canonicalName: base?.canonicalName ?? config.name,
+        officialUrl: base?.officialUrl,
+        location: base?.location,
+        startsAt: base?.startsAt,
+        endsAt: base?.endsAt,
+        querySet: [...(input.extraQuerySet ?? []), config.name],
+        sourceUrls: [],
+        warnings: [],
+      };
+    } else {
+      resolution = await resolveEventViaTinyFish(config);
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     logRun('resolve.fail', `event resolution failed — ${message}`, { level: 'error' });
@@ -240,7 +265,7 @@ export async function refreshEventRecap(
     config.liveMode === 'tinyfish'
       ? estimateTinyFishCredits({
           platforms: platforms.filter(
-            (platform) => platform !== 'youtube' && (platformBudgets[platform] ?? 0) > 0
+            (platform) => !isMonidPlatform(platform) && (platformBudgets[platform] ?? 0) > 0
           ).length,
           queryCount: activeQuerySet.length,
           maxItemsPerPlatform: maxBudget,
@@ -271,6 +296,7 @@ export async function refreshEventRecap(
     usedCredits + estimatedCredits > config.monthlyCreditBudget
   ) {
     const skippedRun = skippedBudgetRun({
+      ...source,
       runId,
       eventId: config.eventId,
       platforms,
@@ -321,6 +347,7 @@ export async function refreshEventRecap(
           maxItemsPerPlatform: maxBudget,
         })
       : liveRunShell({
+          ...source,
           runId,
           eventId: config.eventId,
           platforms,
@@ -397,6 +424,23 @@ export async function refreshEventRecap(
                     targetItemsPerPlatform,
                   },
                 } satisfies PlatformScrapeResult;
+              }
+              if (selectMonid && isMonidPlatform(platform)) {
+                return searchPlatformViaMonid({
+                  platform,
+                  querySet: activeQuerySet,
+                  windowStart,
+                  windowEnd,
+                  maxItems,
+                  maxQueries: input.maxQueries,
+                  seenPostUrls,
+                });
+              }
+              if (platform === 'reddit' || platform === 'tiktok') {
+                return {
+                  platform, posts: [], raw: {},
+                  warnings: [`Select Monid to search ${platform}.`],
+                };
               }
               if (platform === 'youtube') {
                 return searchYouTubeVideos({
@@ -598,7 +642,8 @@ export async function refreshEventRecap(
             })
           );
 
-    const posts = materializePosts(config.eventId, runId, platformResults);
+    // Project before any derived data (queries, themes, voices) can be saved.
+    const posts = materializePosts(config.eventId, runId, platformResults).map(monidPostForStorage);
     const previousPosts = existing?.posts ?? [];
     const merged = mergePosts(previousPosts, posts);
     logRun(
@@ -610,7 +655,9 @@ export async function refreshEventRecap(
       baseQueries: activeQuerySet,
       maxQueries: Math.max(12, Math.min(activeQuerySet.length + 12, 48)),
     });
-    const relevantMerged = merged.filter((post) => !post.tags.includes('irrelevant:event'));
+    const relevantMerged = merged.filter(
+      (post) => post.source !== 'monid' && !post.tags.includes('irrelevant:event')
+    );
     const analysis = analyzePosts(config.eventId, relevantMerged);
     logRun(
       'cluster.ok',
@@ -658,6 +705,7 @@ export async function refreshEventRecap(
         themes: analysis.themes.length,
         voices: analysis.voices.length,
         expansion: summarizeExpansion(expansion),
+        ...(usesMonid && { monidBudget: getMonidBudget() }),
       },
       finishedAt: Date.now(),
     };
@@ -719,18 +767,6 @@ export async function refreshEventRecap(
   }
 }
 
-function sanitizePlatforms(platforms: EventPlatform[] | undefined): EventPlatform[] {
-  const requested = platforms?.length ? platforms : PLATFORMS;
-  const allowed = new Set<EventPlatform>(PLATFORMS);
-  const seen = new Set<EventPlatform>();
-  const sanitized = requested.filter((platform) => {
-    if (!allowed.has(platform) || seen.has(platform)) return false;
-    seen.add(platform);
-    return true;
-  });
-  return sanitized.length ? sanitized : PLATFORMS;
-}
-
 function clampOptionalTarget(value: number | undefined): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   return Math.max(1, Math.min(1000, Math.round(value)));
@@ -786,6 +822,7 @@ function toEventRecord(
 }
 
 function liveRunShell(input: {
+  socialProvider?: 'monid';
   runId: string;
   eventId: string;
   platforms: EventPlatform[];
@@ -802,7 +839,9 @@ function liveRunShell(input: {
     eventId: input.eventId,
     status: 'running',
     mode: 'tinyfish',
-    provider: 'event-recap-providers',
+    provider: input.socialProvider === 'monid'
+      ? input.platforms.every(isMonidPlatform) ? 'monid' : 'event-recap-providers+monid'
+      : 'event-recap-providers',
     platforms: input.platforms,
     querySet: input.querySet,
     windowStart: input.windowStart,
@@ -821,18 +860,7 @@ function liveRunShell(input: {
   };
 }
 
-function skippedBudgetRun(input: {
-  runId: string;
-  eventId: string;
-  platforms: EventPlatform[];
-  querySet: string[];
-  windowStart: string;
-  windowEnd: string;
-  maxItemsPerPlatform: number;
-  estimatedCredits: number;
-  targetItemsPerPlatform?: number;
-  platformBudgets?: Partial<Record<EventPlatform, number>>;
-}): EventScrapeRun {
+function skippedBudgetRun(input: Parameters<typeof liveRunShell>[0]): EventScrapeRun {
   return {
     ...liveRunShell(input),
     status: 'skipped',

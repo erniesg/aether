@@ -102,8 +102,8 @@ export async function estimateEventCounts(input: EventCountEstimateInput) {
     );
   }
 
-  for (const platform of platforms.filter((platform) => platform !== 'x' && platform !== 'youtube')) {
-    if (platform === 'linkedin' && input.linkedinMode === 'browser-direct') {
+  if (platforms.includes('linkedin')) {
+    if (input.linkedinMode === 'browser-direct') {
       estimates.push(
         await countLinkedInViaTinyFishBrowser({
           querySet,
@@ -117,7 +117,7 @@ export async function estimateEventCounts(input: EventCountEstimateInput) {
     } else {
       estimates.push(
         await countPlatformViaTinyFishSearch({
-          platform,
+          platform: 'linkedin',
           querySet,
           maxQueries: input.maxQueries,
         })

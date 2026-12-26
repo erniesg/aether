@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
+import { EVENT_PLATFORM, EVENT_POST_EVIDENCE } from './eventRecapValidators';
 
-const EVENT_PLATFORM = v.union(v.literal('x'), v.literal('linkedin'), v.literal('youtube'));
 const SHARE_PLATFORM = v.union(
   v.literal('x'),
   v.literal('linkedin'),
@@ -493,15 +493,7 @@ export default defineSchema({
     postedAt: v.optional(v.string()),
     capturedAt: v.number(),
     updatedAt: v.optional(v.number()),
-    metrics: v.object({
-      likes: v.optional(v.number()),
-      reposts: v.optional(v.number()),
-      replies: v.optional(v.number()),
-      comments: v.optional(v.number()),
-      reactions: v.optional(v.number()),
-      impressions: v.optional(v.number()),
-      views: v.optional(v.number()),
-    }),
+    ...EVENT_POST_EVIDENCE,
     media: v.optional(v.array(EVENT_POST_MEDIA)),
     reachScore: v.number(),
     tags: v.array(v.string()),

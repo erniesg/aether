@@ -6,6 +6,7 @@ import { searchLinkedInViaApify, type ApifyLinkedInContentType, type ApifyLinked
 import { enrichPostConversationTags } from '../lib/research/event-recap/conversation';
 import { deriveExpansionPlan } from '../lib/research/event-recap/expand';
 import { hasAiEngineeringOrProgramSignal, hasEventContextSignal, isIncidentalAieMention, isLowSignalEventOnlyText } from '../lib/research/event-recap/relevance';
+import { countEventPlatforms as countByPlatform } from '../lib/research/event-recap/types';
 import type { EventPlatform, EventPost, EventPostMedia } from '../lib/research/event-recap/types';
 import { makePostId, scorePostsByPlatform } from '../lib/research/event-recap/utils';
 import { searchXViaOfficialApi } from '../lib/research/event-recap/x-api';
@@ -467,16 +468,6 @@ function computeStats(posts: EventPost[], youtube: any) {
     metricTotalsRelevantByPlatform,
     mediaRelevantByPlatform,
   };
-}
-
-function countByPlatform(posts: EventPost[]) {
-  return posts.reduce<Record<EventPlatform, number>>(
-    (acc, post) => {
-      acc[post.platform] += 1;
-      return acc;
-    },
-    { x: 0, linkedin: 0, youtube: 0 }
-  );
 }
 
 function countTagPrefix(posts: EventPost[], prefix: string) {

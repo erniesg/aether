@@ -86,6 +86,31 @@ describe('/api/vibes', () => {
     );
   });
 
+  it('passes explicit Monid selection through for a live report', async () => {
+    mocks.createEventRecap.mockResolvedValueOnce({ eventId: 'lantern-fair' });
+    const { POST } = await import('@/app/api/vibes/route');
+    const res = await withDailyLimit('1', () =>
+      POST(
+        new Request('http://localhost/api/vibes', {
+          method: 'POST',
+          headers: { 'x-vibes-dev-user': 'user-fixture-lantern' },
+          body: JSON.stringify({
+            brief: 'Lantern Fair',
+            socialProvider: 'monid',
+            liveMode: 'tinyfish',
+          }),
+        })
+      )
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.refreshEventRecap).toHaveBeenCalledWith(
+      expect.objectContaining({
+        socialProvider: 'monid',
+        platforms: ['reddit', 'tiktok', 'youtube'],
+      })
+    );
+  });
+
   it('returns 400 when the brief is missing', async () => {
     const { POST } = await import('@/app/api/vibes/route');
     const res = await POST(

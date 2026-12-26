@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createEventRecap, refreshEventRecap } from '@/lib/research/event-recap/pipeline';
 import { toPublicEventBundle } from '@/lib/research/event-recap/public-bundle';
-import { isEventPlatform, type EventPlatform } from '@/lib/research/event-recap/types';
+import { MONID_PLATFORMS, isEventPlatform, type EventPlatform } from '@/lib/research/event-recap/types';
 import { authorizeVibesRequest, vibesAuthResponse } from '@/lib/research/vibes/access';
 import { buildVibesPlan } from '@/lib/research/vibes/plan';
 
@@ -34,6 +34,8 @@ export async function POST(request: Request) {
   }
 
   try {
+    const socialProvider = body.socialProvider === 'monid' ? 'monid' : undefined;
+    const sites = platforms(body.platforms);
     const plan = buildVibesPlan({
       brief: body.brief,
       subject: typeof body.subject === 'string' ? body.subject : undefined,
@@ -48,7 +50,9 @@ export async function POST(request: Request) {
       hashtags: stringArray(body.hashtags),
       accounts: stringArray(body.accounts),
       sourceLinks: stringArray(body.sourceLinks),
-      platforms: platforms(body.platforms),
+      platforms: socialProvider && body.liveMode === 'tinyfish' && !sites?.length
+        ? [...MONID_PLATFORMS]
+        : sites,
       maxQueries: numberValue(body.maxQueries),
     });
 
@@ -101,6 +105,7 @@ export async function POST(request: Request) {
       name: plan.subject,
       contextHint: plan.contextHint,
       platforms: plan.platforms,
+      socialProvider,
       daysBefore,
       daysAfter,
       liveMode,

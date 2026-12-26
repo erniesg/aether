@@ -29,6 +29,7 @@ import { useVibesAuth } from '@/components/vibes/vibes-auth';
 import { VibesAccessMenu } from '@/components/vibes/VibesAccessMenu';
 import { VibesShareMenu } from '@/components/share/VibesShareMenu';
 import { RunEventTimeline, summarizeRunEvents } from '@/components/vibes/RunEventTimeline';
+import { emptyEventPlatformCounts } from '@/lib/research/event-recap/types';
 import type {
   EventPlatform,
   EventClusterQuality,
@@ -102,6 +103,12 @@ export default function EventRecapClient({
     }
   }
 
+  const lastRun = bundle?.runs[0];
+  const monidRun =
+    lastRun?.provider === 'monid' || lastRun?.provider === 'event-recap-providers+monid'
+      ? lastRun
+      : undefined;
+
   async function refresh() {
     setRefreshing(true);
     setError(null);
@@ -111,7 +118,9 @@ export default function EventRecapClient({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...(await auth.getAuthHeaders()) },
-          body: JSON.stringify({}),
+          body: JSON.stringify(
+            monidRun ? { socialProvider: 'monid', platforms: monidRun.platforms } : {}
+          ),
         }
       );
       const json = (await res.json()) as {
@@ -136,13 +145,14 @@ export default function EventRecapClient({
     const interval = window.setInterval(() => {
       if (!bundle) return;
       if (bundle.event.status === 'refreshing') void load();
-      if (bundle.event.nextRefreshAt && Date.now() >= bundle.event.nextRefreshAt) {
+      // Monid is opt-in on every refresh. Never use the default providers for it on a timer.
+      if (!monidRun && bundle.event.nextRefreshAt && Date.now() >= bundle.event.nextRefreshAt) {
         void refresh();
       }
     }, 15000);
     return () => window.clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eventId, bundle?.event.status, bundle?.event.nextRefreshAt]);
+  }, [eventId, bundle?.event.status, bundle?.event.nextRefreshAt, monidRun?.runId]);
 
   async function autoCapture(runId: string, perPlatform: number) {
     setCapturePending(true);
@@ -284,7 +294,7 @@ export default function EventRecapClient({
             onClick={refresh}
             disabled={refreshing}
           >
-            {refreshing ? 'refreshing' : 'refresh'}
+            {refreshing ? 'refreshing' : monidRun ? 'refresh Monid' : 'refresh'}
           </Button>
           <VibesShareMenu
             {...shareProps}
@@ -331,9 +341,9 @@ export default function EventRecapClient({
                 voices
               </LensButton>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Filter size={14} className="text-ink-dim" strokeWidth={1.75} />
-              {(['all', 'x', 'linkedin', 'youtube'] as const).map((p) => (
+              {(['all', 'x', 'linkedin', 'youtube', ...additionalPlatforms(vibeStats.platformMix)] as const).map((p) => (
                 <button
                   key={p}
                   onClick={() => setPlatform(p)}
@@ -944,10 +954,10 @@ interface VibeStats {
   totalRefs: number;
   voices: number;
   clusters: number;
-  knownViews: number;
-  reactions: number;
-  comments: number;
-  reposts: number;
+  knownViews: number | null;
+  reactions: number | null;
+  comments: number | null;
+  reposts: number | null;
   mediaItems: number;
   mediaPosts: number;
   localMediaItems: number;
@@ -1020,7 +1030,11 @@ function VibeOverview({
 
       <div className="mt-5 grid gap-2 sm:grid-cols-2 min-[1200px]:grid-cols-4">
         <VibeMetric label="primary refs" value={formatCompact(stats.rootRefs)} detail={`${formatCompact(stats.contextRefs)} context`} />
-        <VibeMetric label="known views" value={formatCompact(stats.knownViews)} detail="X + YouTube only" />
+        <VibeMetric
+          label="known views"
+          value={formatCompact(stats.knownViews)}
+          detail={stats.platformMix.tiktok ? 'X + YouTube + TikTok' : 'X + YouTube only'}
+        />
         <VibeMetric label="public reactions" value={formatCompact(stats.reactions)} detail={`${formatCompact(stats.comments)} comments`} />
         <VibeMetric label="media assets" value={formatCompact(stats.mediaItems)} detail={`${formatCompact(stats.videoItems)} videos`} />
       </div>
@@ -1072,7 +1086,7 @@ function VibeOverview({
         <div className="rounded-md border border-border-soft bg-surface-base p-3">
           <p className="font-caption text-2xs uppercase text-ink-dim">surface mix</p>
           <div className="mt-3 grid gap-2">
-            {(['linkedin', 'x', 'youtube'] as const).map((name) => {
+            {(['linkedin', 'x', 'youtube', ...additionalPlatforms(stats.platformMix)] as const).map((name) => {
               const count = stats.platformMix[name];
               const width = `${Math.max(4, (count / Math.max(1, stats.totalRefs)) * 100)}%`;
               return (
@@ -1362,9 +1376,11 @@ function PostList({
             <Chip tone={platformTone(post.platform)} size="sm">
               {post.platform}
             </Chip>
-            <span className="font-mono text-xs text-ink-dim">
-              {post.authorHandle ?? post.authorName}
-            </span>
+            {post.authorHandle || post.authorName ? (
+              <span className="font-mono text-xs text-ink-dim">
+                {post.authorHandle ?? post.authorName}
+              </span>
+            ) : null}
             {post.postedAt ? (
               <span className="font-mono text-xs text-ink-dim">
                 {formatDateTime(post.postedAt)}
@@ -1385,9 +1401,12 @@ function PostList({
               href={post.url}
               target="_blank"
               rel="noreferrer"
-              className="ml-auto text-ink-dim hover:text-accent"
+              className="ml-auto inline-flex min-w-0 items-center gap-1 text-ink-dim hover:text-accent"
               aria-label="open post"
             >
+              {post.source === 'monid' && !post.text ? (
+                <span className="truncate font-mono text-xs">{post.url}</span>
+              ) : null}
               <ExternalLink size={14} strokeWidth={1.75} />
             </a>
           </div>
@@ -1414,7 +1433,7 @@ function PostList({
               })}
             </div>
           ) : null}
-          <p className="mt-3 text-sm leading-6 text-ink">{post.text}</p>
+          {post.text ? <p className="mt-3 text-sm leading-6 text-ink">{post.text}</p> : null}
           <div className="mt-3 flex flex-wrap gap-1.5">
             {post.tags.map((tag) => (
               <Chip key={tag} size="sm" tone="neutral" variant="ghost">
@@ -2259,7 +2278,7 @@ function metricEntries(metrics: EventPost['metrics']): Array<[string, number]> {
     ['comments', metrics.comments],
     ['views', metrics.views],
     ['impressions', metrics.impressions],
-  ] as Array<[string, number | undefined]>).filter(
+  ] as Array<[string, number | null | undefined]>).filter(
     (entry): entry is [string, number] => typeof entry[1] === 'number'
   );
 }
@@ -2392,22 +2411,22 @@ function summarizeVibes(
 ): VibeStats {
   const rootRefs = posts.filter((post) => !isReplyPost(post)).length;
   const contextRefs = posts.length - rootRefs;
-  const platformMix = platformMixFromPosts(posts);
-  const knownViews = posts.reduce(
-    (sum, post) =>
-      sum +
-      (post.platform === 'linkedin' ? 0 : (post.metrics.views ?? post.metrics.impressions ?? 0)),
-    0
+  const mix = platformMix(posts);
+  const initial = posts.some((post) => post.source === 'monid') ? null : 0;
+  const knownViews = posts.reduce<number | null>(
+    (sum, { platform, metrics }) =>
+      platform === 'linkedin' ? sum : addKnown(sum, metrics.views ?? metrics.impressions),
+    initial
   );
-  const reactions = posts.reduce(
-    (sum, post) => sum + (post.metrics.likes ?? 0) + (post.metrics.reactions ?? 0),
-    0
+  const reactions = posts.reduce<number | null>(
+    (sum, { metrics }) => addKnown(addKnown(sum, metrics.likes), metrics.reactions),
+    initial
   );
-  const comments = posts.reduce(
-    (sum, post) => sum + (post.metrics.comments ?? 0) + (post.metrics.replies ?? 0),
-    0
+  const comments = posts.reduce<number | null>(
+    (sum, { metrics }) => addKnown(addKnown(sum, metrics.comments), metrics.replies),
+    initial
   );
-  const reposts = posts.reduce((sum, post) => sum + (post.metrics.reposts ?? 0), 0);
+  const reposts = posts.reduce<number | null>((sum, post) => addKnown(sum, post.metrics.reposts), initial);
   const mediaItems = posts.reduce((sum, post) => sum + (post.media?.length ?? 0), 0);
   const mediaPosts = posts.filter((post) => post.media?.length).length;
   const localMediaItems = posts.reduce(
@@ -2438,7 +2457,7 @@ function summarizeVibes(
     mediaPosts,
     localMediaItems,
     videoItems,
-    platformMix,
+    platformMix: mix,
     sentiment: sentimentCounts(posts),
     media,
   };
@@ -2455,17 +2474,16 @@ function sentimentCounts(posts: EventPost[]): Array<{ label: string; count: numb
     .sort((a, b) => b.count - a.count);
 }
 
-function platformMixFromPosts(posts: EventPost[]): Record<EventPlatform, number> {
-  return posts.reduce<Record<EventPlatform, number>>(
-    (acc, post) => {
-      acc[post.platform] += 1;
-      return acc;
-    },
-    { x: 0, linkedin: 0, youtube: 0 }
-  );
+function additionalPlatforms(mix: Record<EventPlatform, number>) {
+  return (['reddit', 'tiktok'] as const).filter((platform) => mix[platform] > 0);
 }
 
-function formatCompact(value: number): string {
+function addKnown(sum: number | null, count: number | null | undefined): number | null {
+  return count == null ? sum : (sum ?? 0) + count;
+}
+
+function formatCompact(value: number | null): string {
+  if (value === null) return '—';
   return new Intl.NumberFormat('en-SG', {
     notation: 'compact',
     maximumFractionDigits: value >= 1000 ? 1 : 0,
@@ -2572,7 +2590,7 @@ function platformMix(posts: EventPost[]): Record<EventPlatform, number> {
       acc[post.platform] += 1;
       return acc;
     },
-    { x: 0, linkedin: 0, youtube: 0 }
+    emptyEventPlatformCounts()
   );
 }
 
@@ -2621,7 +2639,11 @@ function sourceSummary(posts: EventPost[]): Array<{ label: string; count: number
     },
     {
       label: 'YouTube',
-      count: posts.filter((post) => post.platform === 'youtube').length,
+      count: posts.filter((post) => post.platform === 'youtube' && post.source !== 'monid').length,
+    },
+    {
+      label: 'Monid',
+      count: posts.filter((post) => post.source === 'monid').length,
     },
   ];
   return buckets.filter((bucket) => bucket.count > 0);

@@ -27,7 +27,12 @@ import { useVibesAuth } from '@/components/vibes/vibes-auth';
 import { VibesAccessMenu } from '@/components/vibes/VibesAccessMenu';
 import { VibesShareMenu } from '@/components/share/VibesShareMenu';
 import { RunEventTimeline, summarizeRunEvents } from '@/components/vibes/RunEventTimeline';
-import type { EventPlatform, EventRecapBundle } from '@/lib/research/event-recap/types';
+import {
+  EVENT_PLATFORMS,
+  MONID_PLATFORMS,
+  type EventPlatform,
+  type EventRecapBundle,
+} from '@/lib/research/event-recap/types';
 import type { VibesPlan, VibesTermKind } from '@/lib/research/vibes/plan';
 
 type LiveMode = 'mock' | 'tinyfish';
@@ -66,7 +71,13 @@ interface EstimateCounts {
 const EXAMPLE_BRIEF =
   'Track AI Engineer Summit Singapore across X, LinkedIn, and YouTube. Include @aiDotEngineer, #AIE2026, speaker recaps, sponsor booths, workshops, and side events.';
 
-export default function VibesWorkbench({ debug = false }: { debug?: boolean }) {
+export default function VibesWorkbench({
+  debug = false,
+  monidConfigured = false,
+}: {
+  debug?: boolean;
+  monidConfigured?: boolean;
+}) {
   const auth = useVibesAuth();
   const [brief, setBrief] = useState(EXAMPLE_BRIEF);
   const [plan, setPlan] = useState<VibesPlan | null>(null);
@@ -76,10 +87,15 @@ export default function VibesWorkbench({ debug = false }: { debug?: boolean }) {
   const [hashtags, setHashtags] = useState<string[]>([]);
   const [accounts, setAccounts] = useState<string[]>([]);
   const [sourceLinks, setSourceLinks] = useState<string[]>([]);
-  const [platforms, setPlatforms] = useState<EventPlatform[]>(['x', 'linkedin', 'youtube']);
+  const [standardSites, setStandardSites] = useState<EventPlatform[]>([...EVENT_PLATFORMS]);
+  const [monidSites, setMonidSites] = useState<EventPlatform[]>([...MONID_PLATFORMS]);
+  const [monidSelected, setMonidSelected] = useState(false);
   const [termKind, setTermKind] = useState<VibesTermKind>('keyword');
   const [termValue, setTermValue] = useState('');
   const [liveMode, setLiveMode] = useState<LiveMode>('mock');
+  const useMonid = monidConfigured && liveMode === 'tinyfish' && monidSelected;
+  const platforms = useMonid ? monidSites : standardSites;
+  const setPlatforms = useMonid ? setMonidSites : setStandardSites;
   const [targetItems, setTargetItems] = useState(25);
   const [scope, setScope] = useState<ScopeState>(emptyScope);
   const [estimateCounts, setEstimateCounts] = useState<EstimateCounts | null>(null);
@@ -167,6 +183,7 @@ export default function VibesWorkbench({ debug = false }: { debug?: boolean }) {
         body: JSON.stringify({
           ...seedBody(),
           liveMode,
+          socialProvider: useMonid ? 'monid' : undefined,
           targetItemsPerPlatform: targetItems,
           maxItemsPerPlatform: targetItems,
           includeMedia: true,
@@ -263,7 +280,13 @@ export default function VibesWorkbench({ debug = false }: { debug?: boolean }) {
             />
 
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <ModeButton active={liveMode === 'mock'} onClick={() => setLiveMode('mock')}>
+              <ModeButton
+                active={liveMode === 'mock'}
+                onClick={() => {
+                  setMonidSelected(false);
+                  setLiveMode('mock');
+                }}
+              >
                 review
               </ModeButton>
               <ModeButton active={liveMode === 'tinyfish'} onClick={() => setLiveMode('tinyfish')}>
@@ -271,8 +294,22 @@ export default function VibesWorkbench({ debug = false }: { debug?: boolean }) {
               </ModeButton>
             </div>
 
-            <div className="mt-3 flex items-center gap-2">
-              {(['x', 'linkedin', 'youtube'] as const).map((platform) => (
+            {monidConfigured && liveMode === 'tinyfish' ? (
+              <label className="mt-3 flex items-center gap-2 font-mono text-xs text-ink-dim">
+                <input
+                  type="checkbox"
+                  checked={useMonid}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setMonidSelected(event.target.checked);
+                    setEstimateCounts(null);
+                  }}
+                />
+                Monid · links and counts
+              </label>
+            ) : null}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {(useMonid ? MONID_PLATFORMS : EVENT_PLATFORMS).map((platform) => (
                 <button
                   key={platform}
                   type="button"
@@ -380,7 +417,8 @@ export default function VibesWorkbench({ debug = false }: { debug?: boolean }) {
                 variant="outline"
                 size="md"
                 onClick={runEstimate}
-                disabled={busy || !brief.trim()}
+                disabled={useMonid || busy || !brief.trim()}
+                title={useMonid ? 'Monid does not provide reach estimates' : undefined}
                 icon={estimating ? <Loader2 size={14} className="animate-spin" /> : <Gauge size={14} />}
                 data-testid="vibes-estimate"
               >

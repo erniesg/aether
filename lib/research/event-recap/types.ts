@@ -3,20 +3,33 @@ import type { EventPostCaptureRun } from './post-capture';
 export type { EventPostCaptureRun };
 
 export const EVENT_PLATFORMS = ['x', 'linkedin', 'youtube'] as const;
-export type EventPlatform = (typeof EVENT_PLATFORMS)[number];
+// Keep defaults distinct from sites available through an explicit provider.
+export const MONID_PLATFORMS = ['reddit', 'tiktok', 'youtube'] as const;
+export type MonidPlatform = (typeof MONID_PLATFORMS)[number];
+type DefaultPlatform = (typeof EVENT_PLATFORMS)[number];
+export type EventPlatform = DefaultPlatform | MonidPlatform;
+export type EventPlatformCounts = Record<DefaultPlatform, number> & Partial<Record<EventPlatform, number>>;
 export type EventRecapMode = 'mock' | 'tinyfish';
 export type EventStatus = 'draft' | 'resolving' | 'ready' | 'refreshing' | 'error';
 export type EventRunStatus = 'running' | 'completed' | 'failed' | 'skipped';
 
 export function isEventPlatform(value: unknown): value is EventPlatform {
-  return typeof value === 'string' && (EVENT_PLATFORMS as readonly string[]).includes(value);
+  return EVENT_PLATFORMS.some((site) => site === value) || isMonidPlatform(value);
+}
+
+export function isMonidPlatform(value: unknown): value is MonidPlatform {
+  return MONID_PLATFORMS.some((site) => site === value);
 }
 
 export function emptyEventPlatformCounts(): Record<EventPlatform, number> {
-  return EVENT_PLATFORMS.reduce((acc, platform) => {
-    acc[platform] = 0;
-    return acc;
-  }, {} as Record<EventPlatform, number>);
+  return { x: 0, linkedin: 0, youtube: 0, reddit: 0, tiktok: 0 };
+}
+
+// Preserve the existing report shape unless the corpus includes optional sites.
+export function countEventPlatforms(posts: readonly EventPost[]): EventPlatformCounts {
+  const counts: EventPlatformCounts = { x: 0, linkedin: 0, youtube: 0 };
+  for (const { platform } of posts) counts[platform] = (counts[platform] ?? 0) + 1;
+  return counts;
 }
 
 export interface EventRecapConfig {
@@ -50,13 +63,13 @@ export interface EventRecapRecord extends EventRecapConfig {
 }
 
 export interface EventPostMetrics {
-  likes?: number;
-  reposts?: number;
-  replies?: number;
-  comments?: number;
-  reactions?: number;
-  impressions?: number;
-  views?: number;
+  likes?: number | null;
+  reposts?: number | null;
+  replies?: number | null;
+  comments?: number | null;
+  reactions?: number | null;
+  impressions?: number | null;
+  views?: number | null;
 }
 
 export interface EventPostMedia {
@@ -110,6 +123,8 @@ export interface EventAuthorMeta {
 }
 
 export interface EventPost {
+  source?: 'monid';
+  readAt?: number;
   postId: string;
   eventId: string;
   runId: string;
@@ -320,7 +335,7 @@ export interface EventExpansionPlan {
   generatedAt: number;
   corpus: {
     posts: number;
-    platforms: Record<EventPlatform, number>;
+    platforms: EventPlatformCounts;
   };
   anchors: EventExpansionAnchor[];
   querySet: string[];

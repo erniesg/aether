@@ -31,7 +31,7 @@ export async function POST(
     action: 'refresh-event',
     metadata: {
       eventId,
-      liveMode: input.liveMode === 'tinyfish' ? 'tinyfish' : 'stored',
+      liveMode: input.liveMode === 'tinyfish' || input.liveMode === 'mock' ? input.liveMode : 'stored',
       platformCount: Array.isArray(input.platforms) ? input.platforms.filter(isEventPlatform).length : 0,
       queryCount: stringArray(input.extraQuerySet ?? input.querySet)?.length ?? 0,
     },
@@ -44,7 +44,7 @@ export async function POST(
       name: typeof input.name === 'string' ? input.name : undefined,
       contextHint:
         typeof input.contextHint === 'string' ? input.contextHint : undefined,
-      liveMode: input.liveMode === 'tinyfish' ? 'tinyfish' : undefined,
+      liveMode: input.liveMode === 'tinyfish' || input.liveMode === 'mock' ? input.liveMode : undefined,
       maxItemsPerPlatform:
         typeof input.maxItemsPerPlatform === 'number'
           ? input.maxItemsPerPlatform
@@ -67,6 +67,7 @@ export async function POST(
         input.linkedinMode === 'contextdev'
           ? input.linkedinMode
           : undefined,
+      socialProvider: input.socialProvider === 'monid' ? 'monid' : undefined,
       xProvider:
         input.xProvider === 'official' ||
         input.xProvider === 'apify' ||

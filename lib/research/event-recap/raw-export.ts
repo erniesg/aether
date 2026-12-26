@@ -1,4 +1,4 @@
-import type { EventPlatform, EventPost, EventRecapBundle } from './types';
+import { countEventPlatforms, type EventPlatformCounts, type EventPost, type EventRecapBundle } from './types';
 import { captureByPostUrl } from './capture-export';
 import type { EventPostCapture, EventPostCaptureRun } from './post-capture';
 
@@ -23,7 +23,7 @@ export interface EventRawExportMetadata {
     blockedCaptures?: number;
     failedCaptures?: number;
   };
-  platforms: Record<EventPlatform, number>;
+  platforms: EventPlatformCounts;
   latestRun?: {
     runId: string;
     status: string;
@@ -86,13 +86,7 @@ export function eventRawExportMetadata(
       failedCaptures: captureRun?.failedCount,
     },
     captureRunId: captureRun?.runId,
-    platforms: bundle.posts.reduce(
-      (counts, post) => {
-        counts[post.platform] += 1;
-        return counts;
-      },
-      { x: 0, linkedin: 0, youtube: 0 } satisfies Record<EventPlatform, number>
-    ),
+    platforms: countEventPlatforms(bundle.posts),
     latestRun: latestRun
       ? {
           runId: latestRun.runId,
@@ -220,7 +214,7 @@ function postUrlKey(url: string): string {
   }
 }
 
-function numberCell(value: number | undefined): string {
+function numberCell(value: number | null | undefined): string {
   return typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
 }
 

@@ -7,6 +7,7 @@ import { deriveExpansionPlan } from '../lib/research/event-recap/expand';
 import { hasAiEngineeringOrProgramSignal, hasEventContextSignal, isIncidentalAieMention, isLowSignalEventOnlyText } from '../lib/research/event-recap/relevance';
 import { buildStoryAssignedThemes } from '../lib/research/event-recap/story-assignment';
 import aie2026Config from '../lib/research/event-recap/fixtures/aie-2026.config';
+import { countEventPlatforms as countByPlatform } from '../lib/research/event-recap/types';
 import type { EventPlatform, EventPost, EventPostMedia, EventTheme } from '../lib/research/event-recap/types';
 import { makePostId, scorePostsByPlatform, shortExcerpt } from '../lib/research/event-recap/utils';
 
@@ -1233,16 +1234,6 @@ function computeStats(posts: EventPost[]) {
     metricTotalsRelevantByPlatform,
     mediaRelevantByPlatform,
   };
-}
-
-function countByPlatform(posts: EventPost[]) {
-  return posts.reduce<Record<EventPlatform, number>>(
-    (acc, post) => {
-      acc[post.platform] += 1;
-      return acc;
-    },
-    { x: 0, linkedin: 0, youtube: 0 }
-  );
 }
 
 function countTagPrefix(posts: EventPost[], prefix: string) {

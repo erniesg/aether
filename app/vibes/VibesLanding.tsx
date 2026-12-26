@@ -10,13 +10,15 @@ import VibesWorkbench from './VibesWorkbench';
 export default function VibesLanding({
   logtoConfig,
   debug = false,
+  monidConfigured = false,
 }: {
   logtoConfig: PublicLogtoConfig | null;
   debug?: boolean;
+  monidConfigured?: boolean;
 }) {
   return (
     <VibesAuthProvider logtoConfig={logtoConfig}>
-      <VibesWorkbench debug={debug} />
+      <VibesWorkbench debug={debug} monidConfigured={monidConfigured} />
     </VibesAuthProvider>
   );
 }

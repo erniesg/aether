@@ -64,10 +64,10 @@ function mapXquikPosts(
       capturedAt,
       hasMedia: Boolean(post.media && post.media.length > 0),
       metrics: {
-        likes: post.metrics.likes,
-        reposts: post.metrics.reposts,
-        replies: post.metrics.replies,
-        impressions: post.metrics.impressions ?? post.metrics.views,
+        likes: post.metrics.likes ?? undefined,
+        reposts: post.metrics.reposts ?? undefined,
+        replies: post.metrics.replies ?? undefined,
+        impressions: post.metrics.impressions ?? post.metrics.views ?? undefined,
       },
     });
   }

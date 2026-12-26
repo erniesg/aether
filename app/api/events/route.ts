@@ -68,6 +68,7 @@ export async function POST(request: Request) {
 
     const bundle = await refreshEventRecap({
       eventId: event.eventId,
+      liveMode: body.liveMode === 'tinyfish' || body.liveMode === 'mock' ? body.liveMode : undefined,
       platforms: Array.isArray(body.platforms)
         ? body.platforms.filter(isEventPlatform)
         : undefined,
@@ -102,6 +103,7 @@ export async function POST(request: Request) {
         body.linkedinMode === 'contextdev'
           ? body.linkedinMode
           : undefined,
+      socialProvider: body.socialProvider === 'monid' ? 'monid' : undefined,
       xProvider:
         body.xProvider === 'official' ||
         body.xProvider === 'apify' ||

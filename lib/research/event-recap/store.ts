@@ -10,6 +10,7 @@ import type {
   EventTheme,
   EventVoice,
 } from './types';
+import { monidPostForStorage } from './monid';
 import { listEventRunEvents } from './run-events';
 import { findEventCaptureRun } from './capture-export';
 
@@ -302,7 +303,8 @@ export async function saveRunFinish(run: EventScrapeRun): Promise<void> {
   }
 }
 
-export async function savePosts(eventId: string, posts: EventPost[]): Promise<void> {
+export async function savePosts(eventId: string, incoming: EventPost[]): Promise<void> {
+  const posts = incoming.map(monidPostForStorage);
   const state = memory();
   const existing = state.posts.get(eventId) ?? [];
   const byUrl = new Map(existing.map((post) => [post.url, post]));

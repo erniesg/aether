@@ -1,7 +1,7 @@
 import { mutationGeneric, queryGeneric } from 'convex/server';
 import { v } from 'convex/values';
+import { EVENT_PLATFORM as PLATFORM, EVENT_POST_EVIDENCE } from './eventRecapValidators';
 
-const PLATFORM = v.union(v.literal('x'), v.literal('linkedin'), v.literal('youtube'));
 const MODE = v.union(v.literal('mock'), v.literal('tinyfish'));
 const EVENT_STATUS = v.union(
   v.literal('draft'),
@@ -16,16 +16,6 @@ const RUN_STATUS = v.union(
   v.literal('failed'),
   v.literal('skipped')
 );
-
-const METRICS = v.object({
-  likes: v.optional(v.number()),
-  reposts: v.optional(v.number()),
-  replies: v.optional(v.number()),
-  comments: v.optional(v.number()),
-  reactions: v.optional(v.number()),
-  impressions: v.optional(v.number()),
-  views: v.optional(v.number()),
-});
 
 const MEDIA = v.object({
   url: v.string(),
@@ -67,6 +57,7 @@ interface RunDoc {
 }
 
 interface PostDoc {
+  source?: 'monid';
   _id: unknown;
   postId: string;
   url: string;
@@ -285,7 +276,7 @@ export const upsertPosts = mutationGeneric({
         postedAt: v.optional(v.string()),
         capturedAt: v.number(),
         updatedAt: v.number(),
-        metrics: METRICS,
+        ...EVENT_POST_EVIDENCE,
         media: v.optional(v.array(MEDIA)),
         reachScore: v.number(),
         tags: v.array(v.string()),
@@ -297,6 +288,15 @@ export const upsertPosts = mutationGeneric({
     let inserted = 0;
     let updated = 0;
     for (const post of args.posts) {
+      if (post.source === 'monid') {
+        const emptyRaw =
+          post.raw && typeof post.raw === 'object' &&
+          Object.getPrototypeOf(post.raw) === Object.prototype && Object.keys(post.raw).length === 0;
+        const hasAuthor = post.authorName || post.authorHandle || post.authorUrl || post.authorMeta;
+        if (hasAuthor || post.text || post.media || post.tags.length || post.reachScore !== 0 || !emptyRaw) {
+          throw new Error('Monid posts must contain only stored metadata');
+        }
+      }
       const existing = (await ctx.db
         .query('eventPost')
         .withIndex('by_event_url', (q: any) =>
@@ -304,7 +304,12 @@ export const upsertPosts = mutationGeneric({
         )
         .unique()) as PostDoc | null;
       if (existing) {
-        await ctx.db.patch(existing._id as any, post);
+        // Patching across sources would leave stale author, media or provenance fields.
+        if (existing.source === 'monid' || post.source === 'monid') {
+          await ctx.db.replace(existing._id as any, post);
+        } else {
+          await ctx.db.patch(existing._id as any, post);
+        }
         updated += 1;
       } else {
         await ctx.db.insert('eventPost', post);
